@@ -52,7 +52,7 @@ def is_subscribed(user_id: int) -> bool:
         print(f"Subscription check error: {e}")
         return False
 
-def send_force_join(chat_id: int):
+def send_force_join(chat_id: int, reply_to_message_id=None):
     markup = types.InlineKeyboardMarkup(row_width=1)
     btn_ch = types.InlineKeyboardButton(f"📢 {sc('join channel')}", url=CHANNEL_LINK)
     btn_gr = types.InlineKeyboardButton(f"👥 {sc('join group')}", url=GROUP_LINK)
@@ -67,10 +67,10 @@ def send_force_join(chat_id: int):
         f"<i>{sc('after joining both, click the verify button below.')}</i>\n\n"
         f"👑 <b>{sc('bot owner')}:</b> {OWNER_USERNAME}"
     )
-    bot.send_message(chat_id, text, reply_markup=markup)
+    bot.send_message(chat_id, text, reply_markup=markup, reply_to_message_id=reply_to_message_id)
 
-# Bottom Menu Bar (Reply Keyboard)
-def main_menu_keyboard():
+# Bottom Menu Bar (ONLY for Private Chat - will NOT spam groups)
+def private_menu_keyboard():
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
     btn1 = types.KeyboardButton(f"📥 {sc('download tiktok')}")
     btn2 = types.KeyboardButton(f"ℹ️ {sc('how to use')}")
@@ -79,140 +79,205 @@ def main_menu_keyboard():
     markup.add(btn2, btn3)
     return markup
 
+def get_reply_markup(chat_type: str):
+    if chat_type == "private":
+        return private_menu_keyboard()
+    return types.ReplyKeyboardRemove()
+
+# Set Bot Command Menu (/start, /help, /tt, /credit)
+def setup_bot_commands():
+    try:
+        commands = [
+            types.BotCommand("start", "Start the bot"),
+            types.BotCommand("help", "Show available commands & guide"),
+            types.BotCommand("tt", "Download TikTok video (e.g. /tt link)"),
+            types.BotCommand("credit", "Bot owner & developer credit")
+        ]
+        bot.set_my_commands(commands)
+    except Exception as e:
+        print(f"Set commands error: {e}")
+
 # /start Command
 @bot.message_handler(commands=["start"])
 def handle_start(message):
     user_id = message.from_user.id
     first_name = message.from_user.first_name or "User"
+    chat_type = message.chat.type
 
     if not is_subscribed(user_id):
-        send_force_join(message.chat.id)
+        send_force_join(message.chat.id, message.message_id if chat_type != "private" else None)
         return
 
     welcome_text = (
         f"<b>👋 {sc('hello')}, {first_name}!</b>\n\n"
         f"🎬 <b>{sc('tiktok no-watermark video downloader')}</b>\n"
-        f"{sc('send me any public tiktok video link, and i will download it for you without any watermark!')}\n\n"
-        f"👇 <i>{sc('use the menu bar below or paste a link directly.')}</i>\n\n"
+        f"{sc('send any public tiktok video link directly, or use')} <code>/help</code> {sc('to see commands.')}\n\n"
         f"⚡ <b>{sc('developed & owned by')}:</b> {OWNER_USERNAME}"
     )
-    bot.send_message(message.chat.id, welcome_text, reply_markup=main_menu_keyboard())
+    bot.reply_to(message, welcome_text, reply_markup=get_reply_markup(chat_type))
 
-# Callback for Verify Button
-@bot.callback_query_handler(func=lambda call: call.data == "check_sub")
-def callback_check_sub(call):
-    user_id = call.from_user.id
-    if is_subscribed(user_id):
-        bot.answer_callback_query(call.id, "✅ Verified! Welcome.")
-        bot.delete_message(call.message.chat.id, call.message.message_id)
+# /help Command ("Try below commands." + Command List + Inline Buttons)
+@bot.message_handler(commands=["help"])
+def handle_help(message):
+    user_id = message.from_user.id
+    chat_type = message.chat.type
+
+    if not is_subscribed(user_id):
+        send_force_join(message.chat.id, message.message_id if chat_type != "private" else None)
+        return
+
+    help_text = (
+        f"<b>Try below commands.</b>\n\n"
+        f"<code>/tt &lt;link&gt;</code> - {sc('add video / download tiktok without watermark')}\n"
+        f"<code>/start</code> - {sc('start & check bot status')}\n"
+        f"<code>/help</code> - {sc('show this command list')}\n"
+        f"<code>/credit</code> - {sc('owner & developer info')}\n\n"
+        f"💡 <i>{sc('tip: you can also paste any tiktok link directly without a command!')}</i>\n\n"
+        f"👑 <b>{sc('owner')}:</b> {OWNER_USERNAME}"
+    )
+
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    btn_add_vid = types.InlineKeyboardButton(f"🟢 {sc('add video')}", callback_data="prompt_add_video")
+    btn_credit = types.InlineKeyboardButton(f"👑 {sc('owner')}", url=f"https://t.me/{OWNER_USERNAME.lstrip('@')}")
+    btn_ch = types.InlineKeyboardButton(f"📢 {sc('channel')}", url=CHANNEL_LINK)
+    markup.add(btn_add_vid)
+    markup.add(btn_credit, btn_ch)
+
+    bot.reply_to(message, help_text, reply_markup=markup)
+
+# /credit Command
+@bot.message_handler(commands=["credit"])
+def handle_credit(message):
+    credit_text = (
+        f"<b>👑 {sc('bot owner & developer credit')}</b>\n\n"
+        f"🧑‍💻 <b>{sc('owner')}:</b> {OWNER_USERNAME}\n"
+        f"📢 <b>{sc('official channel')}:</b> {CHANNEL_USERNAME}\n"
+        f"👥 <b>{sc('official group')}:</b> {GROUP_USERNAME}\n\n"
+        f"⚡ <i>{sc('powered by')} {OWNER_USERNAME}</i>"
+    )
+    bot.reply_to(message, credit_text)
+
+# Callback Handler
+@bot.callback_query_handler(func=lambda call: True)
+def handle_callbacks(call):
+    if call.data == "check_sub":
+        user_id = call.from_user.id
+        if is_subscribed(user_id):
+            bot.answer_callback_query(call.id, "✅ Verified! Welcome.")
+            try:
+                bot.delete_message(call.message.chat.id, call.message.message_id)
+            except Exception:
+                pass
+            bot.send_message(
+                call.message.chat.id,
+                f"<b>✅ {sc('verification successful!')}</b>\n\n"
+                f"{sc('now send any tiktok video link or type')} <code>/help</code>.\n\n"
+                f"👑 <b>{sc('owner')}:</b> {OWNER_USERNAME}",
+                reply_markup=get_reply_markup(call.message.chat.type)
+            )
+        else:
+            bot.answer_callback_query(
+                call.id,
+                "❌ আপনি এখনো চ্যানেল এবং গ্রুপ দুটোতেই জয়েন করেননি!",
+                show_alert=True
+            )
+    elif call.data == "prompt_add_video":
+        bot.answer_callback_query(call.id, "Send or paste your TikTok link!")
         bot.send_message(
             call.message.chat.id,
-            f"<b>✅ {sc('verification successful!')}</b>\n\n"
-            f"{sc('now send any tiktok video link to download without watermark.')}\n\n"
-            f"👑 <b>{sc('owner')}:</b> {OWNER_USERNAME}",
-            reply_markup=main_menu_keyboard()
-        )
-    else:
-        bot.answer_callback_query(
-            call.id,
-            "❌ আপনি এখনো চ্যানেল এবং গ্রুপ দুটোতেই জয়েন করেননি!",
-            show_alert=True
+            f"🔗 <b>{sc('paste your tiktok video link now!')}</b>\n"
+            f"<i>({sc('example')}: <code>/tt https://vt.tiktok.com/xxxx/</code> {sc('or send link directly')})</i>"
         )
 
-# TikTok Video Fetcher (TikWM API + yt-dlp fallback)
-def fetch_tiktok_no_wm(url: str):
-    # Method 1: Fast No-Watermark API (TikWM)
+# Resolve short links (vt.tiktok.com / vm.tiktok.com)
+def resolve_tiktok_url(url: str) -> str:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+    }
+    try:
+        resp = requests.head(url, headers=headers, allow_redirects=True, timeout=12)
+        if resp.url and "tiktok.com" in resp.url:
+            return resp.url
+    except Exception:
+        pass
+    try:
+        resp = requests.get(url, headers=headers, allow_redirects=True, timeout=12, stream=True)
+        resp.close()
+        if resp.url and "tiktok.com" in resp.url:
+            return resp.url
+    except Exception:
+        pass
+    return url
+
+def fetch_tiktok_no_wm(raw_url: str):
+    clean_url = resolve_tiktok_url(raw_url)
+    print(f"Resolved URL: {raw_url} -> {clean_url}")
+
+    # Engine 1: TikWM POST API
     try:
         api_url = "https://www.tikwm.com/api/"
-        resp = requests.post(api_url, data={"url": url, "hd": 1}, timeout=15).json()
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/json"
+        }
+        resp = requests.post(api_url, data={"url": clean_url, "hd": 1}, headers=headers, timeout=15).json()
+        if resp.get("code") == 0 and resp.get("data"):
+            data = resp["data"]
+            video_url = data.get("hdplay") or data.get("play") or data.get("wmplay")
+            title = data.get("title") or "TikTok Video"
+            if video_url:
+                if video_url.startswith("/"):
+                    video_url = "https://www.tikwm.com" + video_url
+                return {"url": video_url, "title": title}
+    except Exception as e:
+        print(f"TikWM POST error: {e}")
+
+    # Engine 2: TikWM GET API
+    try:
+        resp = requests.get("https://www.tikwm.com/api/", params={"url": raw_url, "hd": 1}, timeout=15).json()
         if resp.get("code") == 0 and resp.get("data"):
             data = resp["data"]
             video_url = data.get("hdplay") or data.get("play")
-            title = data.get("title") or "TikTok Video"
             if video_url:
-                return {"url": video_url, "title": title}
+                if video_url.startswith("/"):
+                    video_url = "https://www.tikwm.com" + video_url
+                return {"url": video_url, "title": data.get("title") or "TikTok Video"}
     except Exception as e:
-        print(f"API fallback triggered: {e}")
+        print(f"TikWM GET error: {e}")
 
-    # Method 2: yt-dlp fallback
+    # Engine 3: yt-dlp fallback
     try:
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
-            "format": "mp4",
+            "format": "best[ext=mp4]/best",
+            "http_headers": {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            }
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-            return {
-                "url": info.get("url"),
-                "title": info.get("title") or "TikTok Video"
-            }
+            info = ydl.extract_info(clean_url, download=False)
+            if info and info.get("url"):
+                return {
+                    "url": info.get("url"),
+                    "title": info.get("title") or "TikTok Video"
+                }
     except Exception as e:
         print(f"yt-dlp error: {e}")
-        return None
 
-# Handle Menu Buttons & Links
-@bot.message_handler(func=lambda message: True)
-def handle_messages(message):
+    return None
+
+# Core Video Download & Sender Function
+def process_tiktok_download(message, tiktok_url: str):
     user_id = message.from_user.id
-    text = (message.text or "").strip()
+    chat_type = message.chat.type
 
-    # Check Force Join on every interaction
     if not is_subscribed(user_id):
-        send_force_join(message.chat.id)
+        send_force_join(message.chat.id, message.message_id if chat_type != "private" else None)
         return
 
-    # Menu Button 1: Download TikTok
-    if text == f"📥 {sc('download tiktok')}":
-        bot.send_message(
-            message.chat.id,
-            f"🔗 <b>{sc('send your tiktok video link now!')}</b>\n"
-            f"<i>({sc('example')}: https://vm.tiktok.com/xxxx/)</i>",
-            reply_markup=main_menu_keyboard()
-        )
-        return
-
-    # Menu Button 2: How to Use
-    if text == f"ℹ️ {sc('how to use')}":
-        help_text = (
-            f"<b>📖 {sc('how to use this bot')}:</b>\n\n"
-            f"1️⃣ {sc('open tiktok and copy any video link.')}\n"
-            f"2️⃣ {sc('paste and send the link here.')}\n"
-            f"3️⃣ {sc('wait a few seconds while the bot removes the watermark and sends your video.')}\n\n"
-            f"⚠️ <i>{sc('note: private account videos cannot be downloaded.')}</i>\n\n"
-            f"👑 <b>{sc('credit')}:</b> {OWNER_USERNAME}"
-        )
-        bot.send_message(message.chat.id, help_text, reply_markup=main_menu_keyboard())
-        return
-
-    # Menu Button 3: Owner & Credit
-    if text == f"👑 {sc('owner & credit')}":
-        credit_text = (
-            f"<b>👑 {sc('bot owner & developer credit')}</b>\n\n"
-            f"🧑‍💻 <b>{sc('owner')}:</b> {OWNER_USERNAME}\n"
-            f"📢 <b>{sc('official channel')}:</b> {CHANNEL_USERNAME}\n"
-            f"👥 <b>{sc('official group')}:</b> {GROUP_USERNAME}\n\n"
-            f"⚡ <i>{sc('powered by')} {OWNER_USERNAME}</i>"
-        )
-        bot.send_message(message.chat.id, credit_text, reply_markup=main_menu_keyboard())
-        return
-
-    # Detect TikTok URL
-    tiktok_regex = r"(https?://(?:www\.|vm\.|vt\.|m\.)?tiktok\.com/[^\s]+)"
-    match = re.search(tiktok_regex, text)
-
-    if not match:
-        bot.send_message(
-            message.chat.id,
-            f"⚠️ <b>{sc('please send a valid tiktok video link!')}</b>\n"
-            f"{sc('or use the menu buttons below.')}",
-            reply_markup=main_menu_keyboard()
-        )
-        return
-
-    tiktok_url = match.group(1)
-    status_msg = bot.send_message(
-        message.chat.id,
+    status_msg = bot.reply_to(
+        message,
         f"⏳ <b>{sc('fetching video without watermark... please wait.')}</b>"
     )
 
@@ -220,7 +285,7 @@ def handle_messages(message):
     if not result or not result.get("url"):
         bot.edit_message_text(
             f"❌ <b>{sc('failed to download video!')}</b>\n"
-            f"<i>{sc('the video may be private, deleted, or restricted.')}</i>",
+            f"<i>{sc('the video may be private, photo-slideshow, deleted, or blocked.')}</i>",
             message.chat.id,
             status_msg.message_id
         )
@@ -245,8 +310,10 @@ def handle_messages(message):
             status_msg.message_id
         )
 
-        # Stream download to check file size safely
-        with requests.get(video_direct_url, stream=True, timeout=60) as r:
+        dl_headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        }
+        with requests.get(video_direct_url, headers=dl_headers, stream=True, timeout=60) as r:
             r.raise_for_status()
             total_bytes = 0
             with open(temp_filename, "wb") as f:
@@ -257,7 +324,6 @@ def handle_messages(message):
 
         file_size_mb = total_bytes / (1024 * 1024)
 
-        # Telegram Bot API direct upload limit is ~50 MB
         if file_size_mb <= 49.5:
             with open(temp_filename, "rb") as video_file:
                 bot.send_video(
@@ -265,11 +331,13 @@ def handle_messages(message):
                     video_file,
                     caption=caption,
                     supports_streaming=True,
-                    reply_markup=main_menu_keyboard()
+                    reply_to_message_id=message.message_id
                 )
-            bot.delete_message(message.chat.id, status_msg.message_id)
+            try:
+                bot.delete_message(message.chat.id, status_msg.message_id)
+            except Exception:
+                pass
         else:
-            # For files larger than 50 MB, provide direct no-watermark download button
             dl_markup = types.InlineKeyboardMarkup()
             dl_markup.add(
                 types.InlineKeyboardButton(
@@ -302,7 +370,67 @@ def handle_messages(message):
         if os.path.exists(temp_filename):
             os.remove(temp_filename)
 
+# /tt Command (Works in both Group & Private)
+@bot.message_handler(commands=["tt", "tiktok", "dl"])
+def handle_tt_command(message):
+    tiktok_regex = r"(https?://(?:www\.|vm\.|vt\.|m\.)?tiktok\.com/[^\s]+)"
+    match = re.search(tiktok_regex, message.text or "")
+    if not match:
+        bot.reply_to(
+            message,
+            f"🔗 <b>{sc('please provide a tiktok link with the command!')}</b>\n"
+            f"<i>{sc('example')}: <code>/tt https://vt.tiktok.com/xxxx/</code></i>"
+        )
+        return
+    process_tiktok_download(message, match.group(1))
+
+# Handle Normal Messages & Links (SILENT on normal group chat!)
+@bot.message_handler(func=lambda message: True)
+def handle_messages(message):
+    user_id = message.from_user.id
+    chat_type = message.chat.type
+    text = (message.text or "").strip()
+
+    # Private Chat Menu Buttons
+    if chat_type == "private":
+        if text == f"📥 {sc('download tiktok')}":
+            if not is_subscribed(user_id):
+                send_force_join(message.chat.id)
+                return
+            bot.send_message(
+                message.chat.id,
+                f"🔗 <b>{sc('send your tiktok video link now!')}</b>\n"
+                f"<i>({sc('example')}: https://vt.tiktok.com/xxxx/)</i>",
+                reply_markup=private_menu_keyboard()
+            )
+            return
+
+        if text == f"ℹ️ {sc('how to use')}":
+            handle_help(message)
+            return
+
+        if text == f"👑 {sc('owner & credit')}":
+            handle_credit(message)
+            return
+
+    # Check if message contains a TikTok URL
+    tiktok_regex = r"(https?://(?:www\.|vm\.|vt\.|m\.)?tiktok\.com/[^\s]+)"
+    match = re.search(tiktok_regex, text)
+
+    if match:
+        process_tiktok_download(message, match.group(1))
+        return
+
+    # Silent in groups unless a TikTok link or command is used
+    if chat_type == "private":
+        bot.send_message(
+            message.chat.id,
+            f"⚠️ <b>{sc('please send a valid tiktok link or type')} <code>/help</code>.</b>",
+            reply_markup=private_menu_keyboard()
+        )
+
 if __name__ == "__main__":
+    setup_bot_commands()
     threading.Thread(target=run_web, daemon=True).start()
     print("Bot is running...")
     bot.infinity_polling(skip_pending=True)
